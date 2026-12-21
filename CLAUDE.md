@@ -29,6 +29,6 @@ Source of truth:
 ## Layout
 - `supabase/migrations/` database, in order
 - `supabase/tests/` SQL tests (run in one transaction, roll back)
-- `supabase/functions/wa-inbound/` the core Edge Function. Routes: `POST /` Reawap webhook; `POST /scheduler` every-minute pg_cron tick (auth: `X-Scheduler-Secret`, checked by `check_scheduler_secret()` against Vault). Job handlers live in the `JOBS` map in `index.ts`. Run `deno test` in that folder before every deploy.
-- `web/` Next.js dashboard
+- `supabase/functions/wa-inbound/` the core Edge Function. Routes: `POST /` Reawap webhook; `POST /scheduler` every-minute pg_cron tick (auth: `X-Scheduler-Secret`, checked by `check_scheduler_secret()` against Vault). `POST /connect/start|status|unlink` WhatsApp linking for the dashboard (auth: the user's access token; owner only; `start` needs an active or grace subscription). Job handlers live in the `JOBS` map in `index.ts`. Run `deno test` in that folder before every deploy.
+- `web/` Next.js 16 dashboard (Cache Components on: session reads go inside `<Suspense>`; `proxy.ts` replaces middleware). Server actions in `web/lib/actions.ts`; privileged steps go through Edge Functions
 - `docs/` product lock and other documents

@@ -5,6 +5,7 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { parseInbound, type ReawapEvent, verifySignature } from "./reawap.ts";
 import { processMessage, RateLimited } from "./engine.ts";
 import { normalizePhone } from "./text.ts";
+import { handleConnect } from "./connect.ts";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 
@@ -136,6 +137,11 @@ const JOBS: Record<string, JobHandler> = {};
 Deno.serve(async (req) => {
   const path = new URL(req.url).pathname;
   if (path.endsWith("/scheduler")) return req.method === "POST" ? scheduler(req) : json({ error: "method not allowed" }, 405);
+  const link = path.match(/\/connect\/(start|status|unlink)$/);
+  if (link) {
+    if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+    return handleConnect(db(), req, (Deno.env.get("REAWAP_API_KEY") ?? "").trim(), link[1] as "start" | "status" | "unlink");
+  }
   if (req.method === "GET") return json({ ok: true, service: "wa-inbound" });
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
 
