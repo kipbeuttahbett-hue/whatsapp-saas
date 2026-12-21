@@ -8,7 +8,7 @@ Source of truth:
 
 ## Stack
 - Supabase project **JUZA SAAS** (`axegpixvwbtcfiluajtr`, eu-central-1): Postgres, Auth, Edge Functions (Deno/TypeScript), pgmq queues, pg_cron, Vault.
-- Dashboard: Next.js (App Router) + TypeScript + Tailwind + `@supabase/ssr`, in `web/`, hosted on Vercel.
+- Dashboard: Next.js (App Router) + TypeScript + Tailwind + `@supabase/ssr`, in `web/`, hosted on Vercel project `juza` (https://juza-seven.vercel.app, functions in fra1). Pushing to `main` deploys.
 - WhatsApp: Reawap (QR-linked numbers), https://reawap.com/docs. Account key in Edge Function secrets; one Reawap number per channel (`channels.provider_channel_id` = Reawap `numberId`).
 - AI: Groq `openai/gpt-oss-120b`. Payments: Paystack (M-Pesa + card); M-Pesa Daraja later.
 - No n8n in the product (licence). n8n only for Bett's internal admin, if at all.
@@ -30,5 +30,6 @@ Source of truth:
 - `supabase/migrations/` database, in order
 - `supabase/tests/` SQL tests (run in one transaction, roll back)
 - `supabase/functions/wa-inbound/` the core Edge Function. Routes: `POST /` Reawap webhook; `POST /scheduler` every-minute pg_cron tick (auth: `X-Scheduler-Secret`, checked by `check_scheduler_secret()` against Vault). `POST /connect/start|status|unlink` WhatsApp linking for the dashboard (auth: the user's access token; owner only; `start` needs an active or grace subscription). Job handlers live in the `JOBS` map in `index.ts`. Run `deno test` in that folder before every deploy.
+- `supabase/functions/billing/` Paystack payments. Routes: `POST /checkout` and `/verify` (user token), `POST /paystack` (webhook; `Paystack-Signature` with `PAYSTACK_WEBHOOK_SECRET`, or legacy `X-Paystack-Signature` with `PAYSTACK_SECRET_KEY`), `POST /tick` (hourly pg_cron, `X-Scheduler-Secret`). All money logic is in SQL: `open_invoice`, `apply_payment` (idempotent on gateway+ref), `billing_tick` (renewal invoice 3 days ahead, 3-day grace, pause, saved-card charges), `admin_mark_paid`. Saved card codes live in Vault only. Owner notices go on WhatsApp from `PLATFORM_NUMBER_ID`. Test: `supabase/tests/billing.sql`.
 - `web/` Next.js 16 dashboard (Cache Components on: session reads go inside `<Suspense>`; `proxy.ts` replaces middleware). Server actions in `web/lib/actions.ts`; privileged steps go through Edge Functions
 - `docs/` product lock and other documents

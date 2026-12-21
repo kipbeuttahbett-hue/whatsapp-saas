@@ -10,6 +10,7 @@ import { Button, Card, Logo, Notice } from "@/components/ui";
 import { FaqEditor, HoursEditor, MenuEditor, MessagesEditor, StaffEditor, TestNumbersEditor } from "@/components/editors";
 import { ConnectWhatsApp } from "@/components/ConnectWhatsApp";
 import { BusinessStep } from "./BusinessStep";
+import { PayButton } from "@/components/PayButton";
 
 export const metadata: Metadata = { title: "Set up your bot" };
 
@@ -69,7 +70,7 @@ async function Setup() {
         <p className="mb-6 text-sm text-ink-soft">{ctx.plan.name}, {ctx.subscription.interval === "year" ? "yearly" : "monthly"}: <strong className="text-ink">{kes(invoice?.amount_kes ?? price)}</strong></p>
         {paid
           ? <Notice tone="ok">Payment received. Thank you.</Notice>
-          : <Notice tone="info">Online payment by M-Pesa or card opens here shortly. If you've already paid us directly, we'll confirm it and this step will unlock.</Notice>}
+          : <PayButton tenantId={tid} amount={kes(invoice?.amount_kes ?? price)} />}
         {nav(paid)}
       </Card>
     );

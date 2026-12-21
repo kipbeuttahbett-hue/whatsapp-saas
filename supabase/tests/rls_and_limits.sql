@@ -32,6 +32,10 @@ do $$ begin
   insert into faqs (tenant_id, question, answer_en) values (current_setting('test.ta')::uuid, 'sneaky', 'a');
   insert into results values ('owner B cannot write to A', false);
 exception when others then insert into results values ('owner B cannot write to A', true); end $$;
+do $$ begin
+  perform remove_card(current_setting('test.ta')::uuid);
+  insert into results values ('owner B cannot remove A''s card', false);
+exception when others then insert into results values ('owner B cannot remove A''s card', true); end $$;
 
 -- Visitors (not logged in) see prices only
 reset role;
