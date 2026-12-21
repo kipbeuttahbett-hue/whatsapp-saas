@@ -52,6 +52,7 @@ export async function processMessage(db: SupabaseClient, apiKey: string, message
     text: msg.body ?? "",
     messageType: msg.msg_type ?? "text",
     subscriptionState: sub?.state ?? "pending_payment",
+    suspended: !!tenant!.suspended_at,
     isLive: !!tenant!.is_live,
     testNumbers: tenant!.test_numbers ?? [],
     contactPhone: contact!.phone_e164,
@@ -109,7 +110,7 @@ export async function processMessage(db: SupabaseClient, apiKey: string, message
       case "handover":
         await startHandover(db, {
           tenantId: msg.tenant_id, conv: conv!, contact: contact!, reason: a.reason, lang: a.lang, openNow,
-          pauseHours: Number(settings!.handover_pause_hrs ?? 48), send,
+          pauseHours: Number(settings!.handover_pause_hrs ?? 48), timeoutMin: Number(settings!.handover_timeout_min ?? 30), send,
         });
         break;
       case "staff_command":
@@ -123,7 +124,7 @@ export async function processMessage(db: SupabaseClient, apiKey: string, message
 type Send = (to: string, text: string, sender?: "bot" | "system", conversationId?: string) => Promise<boolean>;
 
 async function startHandover(db: SupabaseClient, p: {
-  tenantId: string; conv: Row; contact: Row; reason: string; lang: "en" | "sw"; openNow: boolean; pauseHours: number; send: Send;
+  tenantId: string; conv: Row; contact: Row; reason: string; lang: "en" | "sw"; openNow: boolean; pauseHours: number; timeoutMin: number; send: Send;
 }): Promise<void> {
   const { data: picked } = await db.rpc("next_staff", { t: p.tenantId });
   const staff = picked && (picked as Row).id ? (picked as Row) : null;
@@ -141,10 +142,17 @@ async function startHandover(db: SupabaseClient, p: {
   const who = p.contact.name ? `${p.contact.name} (${p.contact.phone_e164})` : p.contact.phone_e164;
   const summary = lines.join("\n");
 
-  await db.from("handovers").insert({
+  const { data: ho } = await db.from("handovers").insert({
     tenant_id: p.tenantId, conversation_id: p.conv.id, staff_id: staff.id, ref_code: code,
     reason: p.reason, summary, state: "assigned",
-  });
+  }).select("id").single();
+  // Follow-up if the staff member doesn't reply ACCEPT in time
+  if (ho) {
+    await db.from("scheduled_jobs").insert({
+      tenant_id: p.tenantId, kind: "handover_timeout", run_at: new Date(Date.now() + p.timeoutMin * 60_000).toISOString(),
+      payload: { handover_id: ho.id, step: 1 }, dedupe_key: `handover:${ho.id}:1`,
+    });
+  }
   await db.from("conversations").update({
     state: "handed_over",
     paused_until: new Date(Date.now() + p.pauseHours * 3600_000).toISOString(),
@@ -186,7 +194,7 @@ async function staffCommand(db: SupabaseClient, p: {
   }
 }
 
-async function sendReply(
+export async function sendReply(
   db: SupabaseClient, apiKey: string,
   p: { tenantId: string; channel: Row; conversationId: string; to: string; text: string; sender: "bot" | "system" },
 ): Promise<boolean> {

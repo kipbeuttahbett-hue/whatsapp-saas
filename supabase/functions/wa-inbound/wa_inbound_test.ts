@@ -2,6 +2,7 @@ import { deepStrictEqual as assertEquals, ok as assert } from "node:assert";
 import { bestFaq, detectSwahili, isGreeting, isOpen, isStop, menuChoice, normalizePhone, parseStaffCommand, renderMenu, scoreFaq, wantsHuman } from "./text.ts";
 import { hmacHex, parseInbound, verifySignature } from "./reawap.ts";
 import { type Context, decide } from "./decide.ts";
+import { nextFollowUp } from "./followup.ts";
 
 // ---------- text helpers ----------
 Deno.test("normalizePhone handles Kenyan formats and WhatsApp ids", () => {
@@ -156,4 +157,22 @@ Deno.test("away message is added when closed, not to direct answers", () => {
 
 Deno.test("reactions are dropped before storage", () => {
   assertEquals(parseInbound({ id: "e", type: "message.received", numberId: "n", data: { id: "r1", type: "reaction", from: "254700000001", text: "" } }), null);
+});
+
+// ---- handover follow-up and suspension
+
+Deno.test("follow-up: remind, then pass on or tell the owner, never chase accepted chats", () => {
+  const base = { state: "assigned", step: 1, canEscalate: true, otherStaff: true, openNow: true };
+  assertEquals(nextFollowUp(base), "remind");
+  assertEquals(nextFollowUp({ ...base, step: 2 }), "reassign");
+  assertEquals(nextFollowUp({ ...base, step: 2, canEscalate: false }), "tell_owner");
+  assertEquals(nextFollowUp({ ...base, step: 2, otherStaff: false }), "tell_owner");
+  assertEquals(nextFollowUp({ ...base, step: 3 }), "tell_owner");
+  assertEquals(nextFollowUp({ ...base, state: "accepted" }), "stop");
+  assertEquals(nextFollowUp({ ...base, state: "done", step: 2 }), "stop");
+  assertEquals(nextFollowUp({ ...base, openNow: false }), "later");
+});
+
+Deno.test("suspended business gets no replies", () => {
+  assertEquals(decide(ctx({ suspended: true, text: "hi" })).reason, "suspended");
 });

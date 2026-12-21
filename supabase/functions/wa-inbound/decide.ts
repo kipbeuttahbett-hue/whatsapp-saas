@@ -20,6 +20,7 @@ export type Context = {
   text: string;
   messageType: string;
   subscriptionState: string;
+  suspended?: boolean;
   isLive: boolean;
   testNumbers: string[];
   contactPhone: string;
@@ -56,6 +57,7 @@ export type Decision = { reason: string; actions: Action[]; faqId?: string };
 
 export function decide(c: Context): Decision {
   // Gates: account, test mode, live switch
+  if (c.suspended) return { reason: "suspended", actions: [] };
   if (!["active", "grace"].includes(c.subscriptionState)) return { reason: "account_inactive", actions: [] };
   if (c.testNumbers.length > 0 && !c.testNumbers.includes(c.contactPhone)) return { reason: "test_mode", actions: [] };
   if (c.testNumbers.length === 0 && !c.isLive) return { reason: "not_live", actions: [] };

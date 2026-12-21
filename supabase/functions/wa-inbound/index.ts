@@ -6,6 +6,7 @@ import { parseInbound, type ReawapEvent, verifySignature } from "./reawap.ts";
 import { processMessage, RateLimited } from "./engine.ts";
 import { normalizePhone } from "./text.ts";
 import { handleConnect } from "./connect.ts";
+import { handoverTimeout } from "./followup.ts";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 
@@ -132,7 +133,9 @@ async function scheduler(req: Request): Promise<Response> {
 
 type JobHandler = (sb: SupabaseClient, apiKey: string, job: Record<string, any>) => Promise<void>;
 /** Job handlers are added per phase (billing, follow-ups, reminders, escalation). */
-const JOBS: Record<string, JobHandler> = {};
+const JOBS: Record<string, JobHandler> = {
+  handover_timeout: handoverTimeout,
+};
 
 Deno.serve(async (req) => {
   const path = new URL(req.url).pathname;

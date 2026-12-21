@@ -34,10 +34,10 @@ async function owner(sb: SupabaseClient, tenantId: string): Promise<{ email: str
     .order("created_at").limit(1).maybeSingle();
   if (!m) return { email: null, phone: null, name: t?.name ?? "" };
   const [{ data: p }, { data: u }] = await Promise.all([
-    sb.from("profiles").select("phone").eq("id", m.user_id).maybeSingle(),
+    sb.from("profiles").select("phone_e164").eq("id", m.user_id).maybeSingle(),
     sb.auth.admin.getUserById(m.user_id),
   ]);
-  return { email: u?.user?.email ?? null, phone: normalizePhone(p?.phone ?? u?.user?.phone ?? null), name: t?.name ?? "" };
+  return { email: u?.user?.email ?? null, phone: normalizePhone(p?.phone_e164 ?? u?.user?.phone ?? null), name: t?.name ?? "" };
 }
 
 async function notifyOwner(sb: SupabaseClient, tenantId: string, text: string, key: string) {

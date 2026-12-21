@@ -8,6 +8,7 @@ import {
 import { DAYS } from "@/lib/templates";
 import { displayPhone } from "@/lib/phone";
 import { ActionForm } from "./ActionForm";
+import { SuggestFaqs } from "./SuggestFaqs";
 import { Field, Input, Select, Textarea } from "./ui";
 
 type Row = Record<string, any>;
@@ -66,6 +67,9 @@ export function MessagesEditor({ s }: { s: Row }) {
       {pair("consent", "Privacy notice", "Sent once to each new customer.")}
       {pair("away", "When you're closed", "Shown above the menu outside opening hours.")}
       {pair("fallback", "When the bot doesn't understand", "Shown above the menu.")}
+      <Field label="Minutes before we chase a staff member who hasn't accepted" hint="We remind them, then pass the chat on or tell you. 5 to 1440 minutes.">
+        <Input name="handover_timeout_min" type="number" min={5} max={1440} defaultValue={s.handover_timeout_min ?? 30} className="max-w-32" />
+      </Field>
       <Field label="Hours the bot stays quiet after a handover" hint="Your staff member takes over the chat for this long. 1 to 168 hours.">
         <Input name="handover_pause_hrs" type="number" min={1} max={168} defaultValue={s.handover_pause_hrs ?? 48} className="max-w-32" />
       </Field>
@@ -167,6 +171,7 @@ export function FaqEditor({ faqs, max }: { faqs: Row[]; max: number }) {
         {max < 0 ? `${faqs.length} questions.` : `${faqs.length} of ${max} questions on your plan.`} The bot answers when a customer's
         message is close to a question or contains one of its keywords.
       </p>
+      {!full && <SuggestFaqs room={max < 0 ? -1 : max - faqs.length} />}
       <ul className="space-y-3">
         {faqs.map((q) => (
           <li key={q.id} className="rounded-lg border border-line p-4">

@@ -92,6 +92,10 @@ export async function saveMessages(_: FormState, f: FormData): Promise<FormState
   const fields = ["welcome_en", "welcome_sw", "consent_en", "consent_sw", "away_en", "away_sw", "fallback_en", "fallback_sw"];
   const patch: Record<string, string | number> = {};
   for (const k of fields) if (f.has(k)) patch[k] = str(f, k);
+  if (f.has("handover_timeout_min")) {
+    const m = Number(str(f, "handover_timeout_min"));
+    patch.handover_timeout_min = Number.isFinite(m) ? Math.min(1440, Math.max(5, Math.round(m))) : 30;
+  }
   if (f.has("handover_pause_hrs")) {
     const h = Number(str(f, "handover_pause_hrs"));
     patch.handover_pause_hrs = Number.isFinite(h) ? Math.min(168, Math.max(1, Math.round(h))) : 48;
@@ -214,4 +218,107 @@ export async function setLive(live: boolean): Promise<FormState> {
   revalidatePath("/", "layout");
   if (live && ctx.tenant.setup_step < 7) redirect("/dashboard?welcome=1");
   return { ok: live ? "Your bot is live." : "Your bot is paused. Customers get no replies until you switch it back on." };
+}
+
+// ---------------------------------------------------------------- business details
+
+export async function saveBusiness(_: FormState, f: FormData): Promise<FormState> {
+  const ctx = await getTenantContext();
+  const name = str(f, "name");
+  if (name.length < 2) return { error: "Enter your business name." };
+  const supabase = await createClient();
+  const { error } = await supabase.from("tenants").update({
+    name, location: str(f, "location") || null, default_language: str(f, "language") === "sw" ? "sw" : "en",
+  }).eq("id", ctx.tenant.id);
+  if (error) return { error: error.message };
+  return done("/", "Saved.");
+}
+
+// ---------------------------------------------------------------- suggested questions
+
+export type Suggestion = { question: string; answer_en: string; answer_sw: string; keywords: string[] };
+export type SuggestState = { error?: string; faqs?: Suggestion[]; source?: string } | undefined;
+
+export async function suggestFaqs(_: SuggestState, f: FormData): Promise<SuggestState> {
+  const ctx = await getTenantContext({ allowSetup: true });
+  const supabase = await createClient();
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) return { error: "Please log in again." };
+  try {
+    const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/assist/suggest-faqs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}`, apikey: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY! },
+      body: JSON.stringify({ tenant_id: ctx.tenant.id, description: str(f, "description") }),
+      cache: "no-store",
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) return { error: body.error ?? "We couldn't get suggestions. Try again." };
+    return { faqs: body.faqs ?? [], source: body.source };
+  } catch {
+    return { error: "We couldn't reach the server. Check your internet and try again." };
+  }
+}
+
+export async function addSuggestedFaqs(items: Suggestion[]): Promise<FormState> {
+  const ctx = await getTenantContext({ allowSetup: true });
+  const supabase = await createClient();
+  let added = 0;
+  for (const q of items.slice(0, 20)) {
+    const { error } = await supabase.from("faqs").insert({
+      tenant_id: ctx.tenant.id, question: q.question.slice(0, 200), answer_en: q.answer_en.slice(0, 700),
+      answer_sw: q.answer_sw?.slice(0, 700) || null, keywords: (q.keywords ?? []).slice(0, 12),
+    });
+    if (error) {
+      revalidatePath("/", "layout");
+      return added ? { ok: `Added ${added}. ${error.message}` } : { error: error.message };
+    }
+    added++;
+  }
+  revalidatePath("/", "layout");
+  return { ok: `Added ${added} question${added === 1 ? "" : "s"}. Replace anything in [brackets] with your real details.` };
+}
+
+// ---------------------------------------------------------------- chats
+
+export async function handBack(conversationId: string): Promise<FormState> {
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("hand_back_to_bot", { conv: conversationId });
+  if (error) return { error: error.message };
+  revalidatePath("/dashboard/chats", "layout");
+  return { ok: "The bot is answering this customer again." };
+}
+
+// ---------------------------------------------------------------- plan and subscription
+
+export async function changePlan(_: FormState, f: FormData): Promise<FormState> {
+  const ctx = await getTenantContext();
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("change_plan", {
+    t: ctx.tenant.id, p_plan: str(f, "plan"), p_interval: str(f, "interval") === "year" ? "year" : "month",
+  });
+  if (error) return { error: error.message };
+  revalidatePath("/", "layout");
+  if (data === "pay_now") redirect("/dashboard/billing?upgrade=1");
+  return {
+    ok: data === "next_renewal" ? "Your plan changes at your next renewal. Until then you keep your current plan."
+      : data === "unchanged" ? "No change: that's already your plan." : "Plan changed.",
+  };
+}
+
+export async function cancelSubscription(): Promise<FormState> {
+  const ctx = await getTenantContext();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("cancel_subscription", { t: ctx.tenant.id });
+  if (error) return { error: error.message };
+  revalidatePath("/", "layout");
+  return { ok: "Cancelled. Your bot keeps working until the end of the period you've paid for." };
+}
+
+export async function resumeSubscription(): Promise<FormState> {
+  const ctx = await getTenantContext();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("resume_subscription", { t: ctx.tenant.id });
+  if (error) return { error: error.message };
+  revalidatePath("/", "layout");
+  return { ok: "Your subscription will continue." };
 }

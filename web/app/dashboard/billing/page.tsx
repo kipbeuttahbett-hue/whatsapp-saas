@@ -33,8 +33,15 @@ async function Billing() {
       .order("created_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
   const st = STATE[sub.state] ?? STATE.pending_payment;
-  const price = sub.interval === "year" ? ctx.plan.price_year_kes : ctx.plan.price_month_kes;
-  const mustPay = ["grace", "paused", "pending_payment"].includes(sub.state) || Boolean(open);
+  const { data: pending } = sub.pending_plan_code
+    ? await supabase.from("plans").select("name, price_month_kes, price_year_kes").eq("code", sub.pending_plan_code).single()
+    : { data: null };
+  const upgrading = Boolean(pending && pending.price_month_kes > ctx.plan.price_month_kes && ["active", "grace"].includes(sub.state));
+  const nextInterval = sub.pending_interval ?? sub.interval;
+  const price = upgrading && pending
+    ? (nextInterval === "year" ? pending.price_year_kes : pending.price_month_kes)
+    : sub.interval === "year" ? ctx.plan.price_year_kes : ctx.plan.price_month_kes;
+  const mustPay = ["grace", "paused", "pending_payment"].includes(sub.state) || Boolean(open) || upgrading;
   const canPay = ["owner", "manager"].includes(ctx.role);
 
   return (
@@ -55,7 +62,7 @@ async function Billing() {
 
       {mustPay && (
         <Card>
-          <h2 className="mb-1 font-semibold">{sub.state === "paused" ? "Pay to switch your bot back on" : "Amount due"}</h2>
+          <h2 className="mb-1 font-semibold">{sub.state === "paused" ? "Pay to switch your bot back on" : upgrading ? `Pay to switch to ${pending?.name} now` : "Amount due"}</h2>
           <p className="mb-4 text-sm text-ink-soft">
             {kes(open?.amount_kes ?? price)}{open?.due_at ? `, due ${date(open.due_at)}` : ""}{open?.number ? ` (invoice ${open.number})` : ""}
           </p>

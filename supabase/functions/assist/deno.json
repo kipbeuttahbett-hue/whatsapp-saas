@@ -1,0 +1,3 @@
+{
+  "tasks": { "test": "deno test assist_test.ts" }
+}

@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-const PROTECTED = ["/dashboard", "/setup"];
+const PROTECTED = ["/dashboard", "/setup", "/admin", "/reset-password"];
 
 /** Refreshes the Supabase session on every request and keeps signed-out visitors out of the app. */
 export async function proxy(request: NextRequest) {

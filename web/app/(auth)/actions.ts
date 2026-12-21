@@ -34,3 +34,23 @@ export async function signIn(_: AuthState, form: FormData): Promise<AuthState> {
   if (error) return { error: error.message === "Invalid login credentials" ? "Wrong email or password." : error.message };
   redirect(next.startsWith("/") ? next : "/dashboard");
 }
+
+export async function requestReset(_: AuthState, form: FormData): Promise<AuthState> {
+  const email = String(form.get("email") ?? "").trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(email)) return { error: "Enter a valid email address." };
+  const origin = process.env.NEXT_PUBLIC_SITE_URL ?? `https://${(await headers()).get("host")}`;
+  const supabase = await createClient();
+  await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${origin}/auth/confirm?next=/reset-password` });
+  // Same answer whether or not the email exists, so the page can't be used to find accounts
+  return { message: `If ${email} has an account, we've sent a link to choose a new password.` };
+}
+
+export async function setNewPassword(_: AuthState, form: FormData): Promise<AuthState> {
+  const password = String(form.get("password") ?? "");
+  if (password.length < 8) return { error: "Use at least 8 characters." };
+  if (password !== String(form.get("confirm") ?? "")) return { error: "The two passwords don't match." };
+  const supabase = await createClient();
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) return { error: error.message.includes("session") ? "This link has expired. Ask for a new one." : error.message };
+  redirect("/dashboard");
+}
