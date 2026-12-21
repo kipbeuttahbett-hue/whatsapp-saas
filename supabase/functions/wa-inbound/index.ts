@@ -7,6 +7,7 @@ import { processMessage, RateLimited } from "./engine.ts";
 import { normalizePhone } from "./text.ts";
 import { handleConnect } from "./connect.ts";
 import { handoverTimeout } from "./followup.ts";
+import { bookingReminder, followUp, weeklyReport } from "./jobs.ts";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 
@@ -135,6 +136,9 @@ type JobHandler = (sb: SupabaseClient, apiKey: string, job: Record<string, any>)
 /** Job handlers are added per phase (billing, follow-ups, reminders, escalation). */
 const JOBS: Record<string, JobHandler> = {
   handover_timeout: handoverTimeout,
+  follow_up: followUp,
+  booking_reminder: bookingReminder,
+  weekly_report: weeklyReport,
 };
 
 Deno.serve(async (req) => {

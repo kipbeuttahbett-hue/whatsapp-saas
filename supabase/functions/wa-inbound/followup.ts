@@ -1,7 +1,7 @@
 // Handover follow-up: when a staff member hasn't replied ACCEPT in time.
 //   step 1: remind the same person
-//   step 2: pass to the next person if the plan allows it (staff_escalation), otherwise tell the owner
-//   step 3: tell the owner
+//   step 2 (plans with staff_escalation only): pass to the next person, or tell the owner if there's no one else
+//   step 3 (same plans): tell the owner
 // Outside opening hours the step waits an hour and tries again.
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { sendReply } from "./engine.ts";
@@ -13,8 +13,9 @@ export type FollowUp = "stop" | "later" | "remind" | "reassign" | "tell_owner";
 export function nextFollowUp(i: { state: string; step: number; canEscalate: boolean; otherStaff: boolean; openNow: boolean }): FollowUp {
   if (i.state !== "assigned") return "stop"; // accepted or done: nothing to chase
   if (!i.openNow) return "later";
-  if (i.step <= 1) return "remind";
-  if (i.step === 2 && i.canEscalate && i.otherStaff) return "reassign";
+  if (i.step <= 1) return "remind";             // every plan: one reminder to the staff member
+  if (!i.canEscalate) return "stop";            // owner alerts are an Accelerator Pro feature (product lock 5)
+  if (i.step === 2 && i.otherStaff) return "reassign";
   return "tell_owner";
 }
 

@@ -119,7 +119,7 @@ export function MenuEditor({ items }: { items: Row[] }) {
         {sorted.map((m) => (
           <li key={m.id} className="rounded-lg border border-line p-4">
             <div className="mb-3 flex items-center justify-between">
-              <span className="text-sm font-semibold">Option {m.position}: {m.action === "handover" ? "passes the chat to your team" : "sends an answer"}</span>
+              <span className="text-sm font-semibold">Option {m.position}: {m.action === "handover" ? "passes the chat to your team" : m.action === "flow" ? "starts questions (lead details or booking)" : "sends an answer"}</span>
               <SmallButton danger onClick={() => removeMenuItem(m.id)}>Remove</SmallButton>
             </div>
             <ActionForm action={updateMenuItem}>

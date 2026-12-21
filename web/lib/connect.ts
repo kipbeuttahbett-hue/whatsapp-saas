@@ -4,9 +4,11 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 
-export type LinkResult = { status: string; qr?: string | null; phone?: string | null; error?: string };
 
-async function call(route: "start" | "status" | "unlink", tenantId: string): Promise<LinkResult> {
+export type LinkResult = { status: string; qr?: string | null; phone?: string | null; error?: string; channel_id?: string };
+type Target = { channelId?: string; addNew?: boolean };
+
+async function call(route: "start" | "status" | "unlink", tenantId: string, t: Target = {}): Promise<LinkResult> {
   const supabase = await createClient();
   const { data: { session } } = await supabase.auth.getSession();
   if (!session) return { status: "error", error: "Please log in again." };
@@ -18,7 +20,7 @@ async function call(route: "start" | "status" | "unlink", tenantId: string): Pro
         Authorization: `Bearer ${session.access_token}`,
         apikey: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
       },
-      body: JSON.stringify({ tenant_id: tenantId }),
+      body: JSON.stringify({ tenant_id: tenantId, channel_id: t.channelId, add_new: t.addNew === true }),
       cache: "no-store",
     });
     const body = await res.json().catch(() => ({}));
@@ -29,14 +31,14 @@ async function call(route: "start" | "status" | "unlink", tenantId: string): Pro
   }
 }
 
-export async function startLink(tenantId: string) { return call("start", tenantId); }
-export async function linkStatus(tenantId: string) {
-  const r = await call("status", tenantId);
+export async function startLink(tenantId: string, t: Target = {}) { return call("start", tenantId, t); }
+export async function linkStatus(tenantId: string, t: Target = {}) {
+  const r = await call("status", tenantId, t);
   if (r.status === "connected") revalidatePath("/", "layout");
   return r;
 }
-export async function unlink(tenantId: string) {
-  const r = await call("unlink", tenantId);
+export async function unlink(tenantId: string, t: Target = {}) {
+  const r = await call("unlink", tenantId, t);
   revalidatePath("/", "layout");
   return r;
 }

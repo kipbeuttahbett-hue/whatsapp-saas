@@ -7,6 +7,8 @@ import { Loading } from "@/components/Loading";
 const NAV = [
   { href: "/dashboard", label: "Home" },
   { href: "/dashboard/chats", label: "Chats" },
+  { href: "/dashboard/leads", label: "Leads" },
+  { href: "/dashboard/bookings", label: "Bookings" },
   { href: "/dashboard/bot", label: "Bot replies" },
   { href: "/dashboard/team", label: "Team" },
   { href: "/dashboard/billing", label: "Billing" },

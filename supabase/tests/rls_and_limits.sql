@@ -24,10 +24,28 @@ do $$ begin
   insert into results values ('bump_usage closed to users', false);
 exception when others then insert into results values ('bump_usage closed to users', true); end $$;
 
+reset role;
+insert into channels (tenant_id, provider, provider_channel_id, state) values (current_setting('test.ta')::uuid, 'reawap', 'test-num-a', 'connected');
+with c as (insert into contacts (tenant_id, phone_e164) values (current_setting('test.ta')::uuid, '+254700000999') returning id, tenant_id)
+insert into leads (tenant_id, contact_id, answers, score, temperature) select tenant_id, id, '{"name":"Test"}', 50, 'warm' from c;
+set local role authenticated;
+update channels set display_name = 'Shop line' where provider_channel_id = 'test-num-a';
+insert into results select 'owner A renames own number', (select display_name from channels where provider_channel_id = 'test-num-a') = 'Shop line';
+do $$ begin
+  update channels set state = 'disconnected' where provider_channel_id = 'test-num-a';
+  insert into results values ('owner A cannot change number state', false);
+exception when others then insert into results values ('owner A cannot change number state', true); end $$;
+
 -- Owner B must see and change nothing of A's
 select set_config('request.jwt.claims', '{"sub":"22222222-2222-2222-2222-222222222222","role":"authenticated"}', true);
 insert into results select 'owner B sees 0 tenants', (select count(*) from tenants) = 0;
 insert into results select 'owner B sees 0 faqs', (select count(*) from faqs) = 0;
+insert into results select 'owner B sees 0 leads', (select count(*) from leads) = 0;
+insert into results select 'owner B sees 0 numbers', (select count(*) from channels) = 0;
+update channels set display_name = 'hacked';
+reset role;
+insert into results select 'owner B cannot rename A''s number', (select display_name from channels where provider_channel_id = 'test-num-a') = 'Shop line';
+set local role authenticated;
 do $$ begin
   insert into faqs (tenant_id, question, answer_en) values (current_setting('test.ta')::uuid, 'sneaky', 'a');
   insert into results values ('owner B cannot write to A', false);

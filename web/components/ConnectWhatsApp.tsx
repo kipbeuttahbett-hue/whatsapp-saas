@@ -4,9 +4,11 @@ import { type LinkResult, linkStatus, startLink, unlink } from "@/lib/connect";
 import { Button, Notice } from "./ui";
 
 /** Shows the QR code, refreshes it, and reports when the phone is linked. */
-export function ConnectWhatsApp({ tenantId, connected, phone, onDone }: {
-  tenantId: string; connected: boolean; phone?: string | null; onDone?: () => void;
+export function ConnectWhatsApp({ tenantId, connected, phone, onDone, channelId, addNew }: {
+  tenantId: string; connected: boolean; phone?: string | null; onDone?: () => void; channelId?: string; addNew?: boolean;
 }) {
+  // Once a new number is created, keep talking about that one
+  const target = useRef<{ channelId?: string; addNew?: boolean }>({ channelId, addNew });
   const [state, setState] = useState<LinkResult>({ status: connected ? "connected" : "idle", phone });
   const [busy, setBusy] = useState(false);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -18,7 +20,7 @@ export function ConnectWhatsApp({ tenantId, connected, phone, onDone }: {
     timer.current = setInterval(async () => {
       ticks += 1;
       if (ticks > 100) { stop(); setState({ status: "expired" }); return; } // about 5 minutes
-      const r = await linkStatus(tenantId);
+      const r = await linkStatus(tenantId, { channelId: target.current.channelId });
       if (r.status === "error") return;
       setState((prev) => ({ ...r, qr: r.qr ?? prev.qr }));
       if (r.status === "connected") { stop(); onDone?.(); }
@@ -29,7 +31,8 @@ export function ConnectWhatsApp({ tenantId, connected, phone, onDone }: {
 
   async function begin() {
     setBusy(true);
-    const r = await startLink(tenantId);
+    const r = await startLink(tenantId, target.current);
+    if (r.channel_id) target.current = { channelId: r.channel_id };
     setBusy(false);
     setState(r);
     if (r.status !== "error") poll();
@@ -41,7 +44,7 @@ export function ConnectWhatsApp({ tenantId, connected, phone, onDone }: {
         <Notice tone="ok">WhatsApp is linked{state.phone ? ` to ${state.phone}` : ""}. Your bot can now receive messages.</Notice>
         <Button variant="danger" disabled={busy} onClick={async () => {
           if (!confirm("Unlink this WhatsApp number? The bot stops replying until you link it again.")) return;
-          setBusy(true); setState(await unlink(tenantId)); setBusy(false);
+          setBusy(true); setState(await unlink(tenantId, { channelId: target.current.channelId })); setBusy(false);
         }}>Unlink number</Button>
       </div>
     );

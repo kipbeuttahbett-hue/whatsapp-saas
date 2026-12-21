@@ -43,8 +43,11 @@ async function authorise(sb: SupabaseClient, req: Request, tenantId: string): Pr
 }
 
 export async function handleConnect(sb: SupabaseClient, req: Request, apiKey: string, action: "start" | "status" | "unlink"): Promise<Response> {
-  let tenantId = "";
-  try { tenantId = String((await req.json()).tenant_id ?? ""); } catch { /* empty */ }
+  let tenantId = "", channelId = "", addNew = false;
+  try {
+    const b = await req.json();
+    tenantId = String(b.tenant_id ?? ""); channelId = String(b.channel_id ?? ""); addNew = b.add_new === true;
+  } catch { /* empty */ }
   if (!tenantId) return json({ error: "Missing business." }, 400);
   const who = await authorise(sb, req, tenantId);
   if (who instanceof Response) return who;
@@ -54,7 +57,10 @@ export async function handleConnect(sb: SupabaseClient, req: Request, apiKey: st
     sb.from("subscriptions").select("state, plan_code, plans!subscriptions_plan_code_fkey(limits)").eq("tenant_id", tenantId).single(),
     sb.from("channels").select("*").eq("tenant_id", tenantId).neq("state", "removed").order("created_at"),
   ]);
-  let channel: Row | undefined = (channels ?? [])[0];
+  // A specific number (Wekeza can have up to 3), a new one, or the first
+  let channel: Row | undefined = addNew ? undefined
+    : channelId ? (channels ?? []).find((c: Row) => c.id === channelId) : (channels ?? [])[0];
+  if (channelId && !channel && !addNew) return json({ error: "That number isn't part of your business." }, 404);
 
   if (action === "unlink") {
     if (!channel?.provider_channel_id) return json({ status: "none" });
@@ -67,7 +73,9 @@ export async function handleConnect(sb: SupabaseClient, req: Request, apiKey: st
     if (!["active", "grace"].includes(sub?.state ?? "")) return json({ error: "Pay your first invoice to link WhatsApp." }, 402);
     if (!channel) {
       const max = Number((sub as Row)?.plans?.limits?.channels ?? 1);
-      if (max >= 0 && (channels ?? []).length >= max) return json({ error: "Your plan's number limit is reached." }, 403);
+      if (max >= 0 && (channels ?? []).length >= max) {
+        return json({ error: max === 1 ? "Your plan includes one WhatsApp number. Upgrade to Wekeza for up to 3." : `Your plan allows ${max} WhatsApp numbers.` }, 403);
+      }
       const created = await reawap(apiKey, "POST", "/numbers", { name: `${tenant!.name} (${tenantId.slice(0, 8)})` });
       if (created.status >= 300 || !created.body.id) {
         console.error("reawap create number", created.status, JSON.stringify(created.body));
@@ -85,7 +93,7 @@ export async function handleConnect(sb: SupabaseClient, req: Request, apiKey: st
       console.error("reawap connect", started.status, JSON.stringify(started.body));
       return json({ error: friendlyError(started) }, 502);
     }
-    return json({ status: started.body.status ?? "qr", qr: started.body.qr?.image ?? null });
+    return json({ status: started.body.status ?? "qr", qr: started.body.qr?.image ?? null, channel_id: channel!.id });
   }
 
   // status
@@ -103,5 +111,5 @@ export async function handleConnect(sb: SupabaseClient, req: Request, apiKey: st
     const q = await reawap(apiKey, "GET", `/numbers/${channel.provider_channel_id}/qr`);
     qr = q.body.qr?.image ?? null;
   }
-  return json({ status, qr, phone: patch.phone_e164 ?? channel.phone_e164 ?? null });
+  return json({ status, qr, phone: patch.phone_e164 ?? channel.phone_e164 ?? null, channel_id: channel.id });
 }

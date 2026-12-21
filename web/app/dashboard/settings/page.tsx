@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
-import { getTenantContext, kes } from "@/lib/tenant";
+import { getTenantContext, kes, limit } from "@/lib/tenant";
 import { saveBusiness } from "@/lib/actions";
+import { renameNumber } from "@/lib/phase2";
 import { Card, Field, Input, Notice, Select } from "@/components/ui";
 import { ActionForm } from "@/components/ActionForm";
 import { Loading } from "@/components/Loading";
@@ -20,8 +21,13 @@ export default function SettingsPage() {
 async function Settings() {
   const ctx = await getTenantContext();
   const supabase = await createClient();
-  const { data: plans } = await supabase.from("plans").select("code, name, product, price_month_kes, price_year_kes").eq("is_active", true).order("sort_order");
+  const [{ data: plans }, { data: numbers }] = await Promise.all([
+    supabase.from("plans").select("code, name, product, price_month_kes, price_year_kes").eq("is_active", true).order("sort_order"),
+    supabase.from("channels").select("id, display_name, phone_e164, state").eq("tenant_id", ctx.tenant.id).neq("state", "removed").order("created_at"),
+  ]);
+  const maxNumbers = limit(ctx, "channels");
   const owner = ctx.role === "owner";
+  const canAdd = owner && (maxNumbers < 0 || (numbers ?? []).length < maxNumbers);
   const sub = ctx.subscription;
   const accelOk = ["real_estate", "car_yard"].includes(ctx.tenant.industry);
   const pendingName = sub.pending_plan_code ? (plans ?? []).find((p) => p.code === sub.pending_plan_code)?.name : null;
@@ -44,10 +50,31 @@ async function Settings() {
       </Card>
 
       <Card>
-        <h2 className="mb-1 font-semibold">WhatsApp number</h2>
-        <p className="mb-4 text-sm text-ink-soft">If your phone was reset, logged out or changed, link it again here.</p>
-        {owner ? <ConnectWhatsApp tenantId={ctx.tenant.id} connected={ctx.channel?.state === "connected"} phone={ctx.channel?.phone_e164} />
-          : <p className="text-sm">{ctx.channel?.state === "connected" ? `Linked: ${ctx.channel.phone_e164}` : "Not linked. Ask the owner to link it."}</p>}
+        <h2 className="mb-1 font-semibold">WhatsApp {(numbers ?? []).length > 1 ? "numbers" : "number"}</h2>
+        <p className="mb-4 text-sm text-ink-soft">
+          If a phone was reset, logged out or changed, link it again here.{maxNumbers > 1 ? ` Your plan includes up to ${maxNumbers} numbers, for example one per branch.` : ""}
+        </p>
+        <div className="space-y-5">
+          {(numbers ?? []).map((n, i) => (
+            <div key={n.id} className={(numbers ?? []).length > 1 ? "rounded-lg border border-line p-4" : ""}>
+              {(numbers ?? []).length > 1 && owner && (
+                <ActionForm action={renameNumber} submit="Save name" className="mb-4 flex flex-wrap items-end gap-3">
+                  <input type="hidden" name="id" value={n.id} />
+                  <Field label={`Number ${i + 1} name`}><Input name="display_name" defaultValue={n.display_name ?? ""} placeholder="Westlands branch" /></Field>
+                </ActionForm>
+              )}
+              {owner ? <ConnectWhatsApp tenantId={ctx.tenant.id} channelId={n.id} connected={n.state === "connected"} phone={n.phone_e164} />
+                : <p className="text-sm">{n.state === "connected" ? `Linked: ${n.phone_e164}` : "Not linked. Ask the owner to link it."}</p>}
+            </div>
+          ))}
+          {(numbers ?? []).length === 0 && owner && <ConnectWhatsApp tenantId={ctx.tenant.id} connected={false} />}
+          {canAdd && (numbers ?? []).length > 0 && (
+            <details className="rounded-lg border border-dashed border-line p-4">
+              <summary className="cursor-pointer text-sm font-semibold text-brand">Add another number</summary>
+              <div className="mt-4"><ConnectWhatsApp tenantId={ctx.tenant.id} connected={false} addNew /></div>
+            </details>
+          )}
+        </div>
       </Card>
 
       <Card>
