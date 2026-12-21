@@ -1,0 +1,3 @@
+{
+  "tasks": { "test": "deno test wa_inbound_test.ts" }
+}

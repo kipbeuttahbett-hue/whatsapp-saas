@@ -1,0 +1,119 @@
+import { deepStrictEqual as assertEquals, ok as assert } from "node:assert";
+import { bestFaq, detectSwahili, isGreeting, isStop, menuChoice, normalizePhone, renderMenu, scoreFaq, wantsHuman } from "./text.ts";
+import { hmacHex, parseInbound, verifySignature } from "./reawap.ts";
+import { type Context, decide } from "./decide.ts";
+
+// ---------- text helpers ----------
+Deno.test("normalizePhone handles Kenyan formats and WhatsApp ids", () => {
+  assertEquals(normalizePhone("0725232692"), "+254725232692");
+  assertEquals(normalizePhone("725232692"), "+254725232692");
+  assertEquals(normalizePhone("+254 725 232 692"), "+254725232692");
+  assertEquals(normalizePhone("254725232692@s.whatsapp.net"), "+254725232692");
+  assertEquals(normalizePhone("0110123456"), "+254110123456");
+  assertEquals(normalizePhone("abc"), null);
+});
+
+Deno.test("STOP, greetings, menu numbers, human requests", () => {
+  assert(isStop("STOP")); assert(isStop(" acha ")); assert(!isStop("stop by tomorrow"));
+  assert(isGreeting("Hi")); assert(isGreeting("habari yako")); assert(!isGreeting("price of land"));
+  assertEquals(menuChoice("2"), 2); assertEquals(menuChoice(" 3. "), 3); assertEquals(menuChoice("12"), null);
+  assert(wantsHuman("can I talk to a human please", ["human", "agent"]));
+  assert(!wantsHuman("humanity", ["human"]));
+});
+
+Deno.test("Swahili detection", () => {
+  assertEquals(detectSwahili("Bei ya nyumba ni ngapi?"), "sw");
+  assertEquals(detectSwahili("How much is the house?"), null);
+});
+
+Deno.test("renderMenu numbers items and adds a hint", () => {
+  const m = renderMenu([{ position: 2, label_en: "Location", label_sw: "Mahali" }, { position: 1, label_en: "Prices", label_sw: null }], "en");
+  assertEquals(m, "1. Prices\n2. Location\n\nReply with a number (1, 2).");
+});
+
+const FAQS = [
+  { id: "f1", question: "What are your prices for house cleaning?", keywords: ["price", "bei", "cost"], answer_en: "From KES 2,500.", answer_sw: "Kuanzia KES 2,500." },
+  { id: "f2", question: "Where are you located?", keywords: ["location", "wapi"], answer_en: "Kilimani, Nairobi.", answer_sw: null },
+  { id: "f3", question: "What are your opening hours?", keywords: ["hours", "open"], answer_en: "8am to 6pm, Mon to Sat.", answer_sw: null },
+];
+
+Deno.test("Q&A matching picks the right answer and ignores noise", () => {
+  assertEquals(bestFaq("how much does house cleaning cost", FAQS)?.faq.id, "f1");
+  assertEquals(bestFaq("where is your location", FAQS)?.faq.id, "f2");
+  assertEquals(bestFaq("are you open on sunday", FAQS)?.faq.id, "f3");
+  assertEquals(bestFaq("bei ni ngapi", FAQS)?.faq.id, "f1");
+  assert(scoreFaq("my cat is sick", FAQS[0].question, FAQS[0].keywords) < 0.35);
+});
+
+// ---------- Reawap ----------
+Deno.test("signature: valid passes, tampered and stale fail", async () => {
+  const body = '{"id":"evt_1","type":"message.received"}';
+  const t = 1_800_000_000;
+  const sig = await hmacHex("whsec_test", `${t}.${body}`);
+  assert(await verifySignature("whsec_test", `t=${t},v1=${sig}`, body, t + 10));
+  assert(!(await verifySignature("whsec_test", `t=${t},v1=${sig}`, body + " ", t + 10)));
+  assert(!(await verifySignature("whsec_test", `t=${t},v1=${sig}`, body, t + 600)));
+  assert(!(await verifySignature("whsec_test", null, body, t)));
+  assert(!(await verifySignature("wrong", `t=${t},v1=${sig}`, body, t)));
+});
+
+Deno.test("parseInbound keeps customer messages, drops own and group messages", () => {
+  const base = { id: "evt", type: "message.received", numberId: "num_1" };
+  const m = parseInbound({ ...base, data: { id: "m1", direction: "inbound", from: "254700000001", contact: { phone: "254700000001", name: "Cate" }, type: "text", text: "Hi" } });
+  assertEquals(m?.providerMessageId, "m1"); assertEquals(m?.name, "Cate"); assertEquals(m?.text, "Hi");
+  assertEquals(parseInbound({ ...base, data: { id: "m2", direction: "outbound", from: "x", text: "Hi" } }), null);
+  assertEquals(parseInbound({ ...base, data: { id: "m3", direction: "inbound", from: "x", chatId: "123@g.us", text: "Hi" } }), null);
+  assertEquals(parseInbound({ ...base, type: "message.sent", data: { id: "m4" } }), null);
+});
+
+// ---------- decide ----------
+function ctx(over: Partial<Context> = {}): Context {
+  return {
+    now: new Date("2026-12-21T09:00:00Z"), text: "hi", subscriptionState: "active", isLive: true,
+    testNumbers: [], contactPhone: "+254700000001", contactLang: "en", optedOut: false, consentGiven: true,
+    isStaff: false, pausedUntil: null, isFirstMessage: false,
+    settings: { welcome_en: "Welcome to Sparkle!", welcome_sw: "Karibu Sparkle!", consent_en: "We keep your number to reply. Send STOP to opt out.", consent_sw: "", fallback_en: "", fallback_sw: "", match_threshold: 0.35 },
+    menu: [{ position: 1, label_en: "Prices", label_sw: "Bei", action: "answer", answer_en: "From KES 2,500.", answer_sw: "Kuanzia KES 2,500." }],
+    faqs: FAQS, ...over,
+  };
+}
+const replies = (d: ReturnType<typeof decide>) => d.actions.filter((a) => a.kind === "reply").map((a) => (a as { text: string }).text);
+
+Deno.test("account and test-mode gates stay silent", () => {
+  assertEquals(decide(ctx({ subscriptionState: "paused" })).reason, "account_inactive");
+  assertEquals(decide(ctx({ testNumbers: ["+254711111111"] })).reason, "test_mode");
+  assertEquals(decide(ctx({ testNumbers: ["+254700000001"], isLive: false })).reason, "welcome");
+  assertEquals(decide(ctx({ isLive: false })).reason, "not_live");
+  assertEquals(decide(ctx({ isStaff: true })).reason, "staff");
+  assertEquals(decide(ctx({ subscriptionState: "grace" })).reason, "welcome");
+});
+
+Deno.test("STOP opts out once; START opts back in", () => {
+  const d = decide(ctx({ text: "STOP" }));
+  assertEquals(d.reason, "opt_out"); assert(d.actions.some((a) => a.kind === "opt_out"));
+  assertEquals(decide(ctx({ text: "price?", optedOut: true })).actions.length, 0);
+  assertEquals(decide(ctx({ text: "START", optedOut: true })).reason, "opt_in");
+});
+
+Deno.test("first contact gets consent notice before the answer", () => {
+  const d = decide(ctx({ text: "where are you located", consentGiven: false, isFirstMessage: true }));
+  assertEquals(d.reason, "faq");
+  assertEquals(replies(d), ["We keep your number to reply. Send STOP to opt out.", "Kilimani, Nairobi."]);
+  assert(d.actions.some((a) => a.kind === "consent_given"));
+});
+
+Deno.test("menu number, Q&A, Swahili, welcome, fallback", () => {
+  assertEquals(replies(decide(ctx({ text: "1" }))), ["From KES 2,500."]);
+  assertEquals(replies(decide(ctx({ text: "what are your opening hours" }))), ["8am to 6pm, Mon to Sat."]);
+  const sw = decide(ctx({ text: "bei ni ngapi tafadhali" }));
+  assertEquals(replies(sw), ["Kuanzia KES 2,500."]);
+  assert(sw.actions.some((a) => a.kind === "set_language"));
+  assertEquals(replies(decide(ctx({ text: "hello" })))[0], "Welcome to Sparkle!\n\n1. Prices\n\nReply with a number (1).");
+  const fb = decide(ctx({ text: "my cat is sick" }));
+  assertEquals(fb.reason, "fallback");
+  assert(replies(fb)[0].startsWith("Sorry, I didn't catch that."));
+});
+
+Deno.test("paused (handed over) chats stay silent", () => {
+  assertEquals(decide(ctx({ pausedUntil: new Date("2026-12-22T00:00:00Z") })).reason, "handed_over");
+});

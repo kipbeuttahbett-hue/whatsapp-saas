@@ -28,7 +28,8 @@ Apply the migrations in `supabase/migrations/` in order, then run `supabase/test
 ## Status
 
 - [x] Phase 0: database live on Supabase, isolation and limit tests passing
-- [ ] Phase 0: Reawap connector, message in and bot reply out
+- [x] Phase 0: `wa-inbound` deployed (signature check, storage, queue, bot replies); 12 unit tests passing
+- [ ] Phase 0: first live message in and bot reply out on the test number
 - [ ] Phase 1: Soko and billing
 - [ ] Phase 2: Biashara and Wekeza
 - [ ] Phase 3: Ad Lead Accelerator
