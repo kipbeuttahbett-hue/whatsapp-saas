@@ -68,6 +68,10 @@ export function parseInbound(evt: ReawapEvent): InboundMessage | null {
   if (chatId.includes("@g.us") || d.isGroup === true || chatId.includes("@broadcast") || chatId.includes("@newsletter")) {
     return null;
   }
+  const type = String(d.type ?? "text").toLowerCase();
+  if (["reaction", "protocol", "revoked", "e2e_notification", "call_log", "ciphertext", "poll_update"].includes(type)) {
+    return null;
+  }
   const from = String(d.contact?.phone ?? d.from ?? "");
   const id = String(d.id ?? "");
   const numberId = String(evt.numberId ?? d.numberId ?? "");
@@ -79,7 +83,7 @@ export function parseInbound(evt: ReawapEvent): InboundMessage | null {
     from,
     name: (d.contact?.name as string) ?? null,
     text: typeof d.text === "string" ? d.text : "",
-    type: String(d.type ?? "text"),
+    type,
     mediaUrl: (media?.url as string) ?? null,
   };
 }

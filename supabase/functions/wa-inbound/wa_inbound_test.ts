@@ -1,5 +1,5 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert";
-import { bestFaq, detectSwahili, isGreeting, isStop, menuChoice, normalizePhone, renderMenu, scoreFaq, wantsHuman } from "./text.ts";
+import { bestFaq, detectSwahili, isGreeting, isOpen, isStop, menuChoice, normalizePhone, parseStaffCommand, renderMenu, scoreFaq, wantsHuman } from "./text.ts";
 import { hmacHex, parseInbound, verifySignature } from "./reawap.ts";
 import { type Context, decide } from "./decide.ts";
 
@@ -69,10 +69,10 @@ Deno.test("parseInbound keeps customer messages, drops own and group messages", 
 // ---------- decide ----------
 function ctx(over: Partial<Context> = {}): Context {
   return {
-    now: new Date("2026-12-21T09:00:00Z"), text: "hi", subscriptionState: "active", isLive: true,
+    now: new Date("2026-12-21T09:00:00Z"), text: "hi", messageType: "text", subscriptionState: "active", isLive: true,
     testNumbers: [], contactPhone: "+254700000001", contactLang: "en", optedOut: false, consentGiven: true,
-    isStaff: false, pausedUntil: null, isFirstMessage: false,
-    settings: { welcome_en: "Welcome to Sparkle!", welcome_sw: "Karibu Sparkle!", consent_en: "We keep your number to reply. Send STOP to opt out.", consent_sw: "", fallback_en: "", fallback_sw: "", match_threshold: 0.35 },
+    isStaff: false, hasStaff: true, isOpenNow: true, pausedUntil: null, isFirstMessage: false,
+    settings: { welcome_en: "Welcome to Sparkle!", welcome_sw: "Karibu Sparkle!", consent_en: "We keep your number to reply. Send STOP to opt out.", consent_sw: "", fallback_en: "", fallback_sw: "", away_en: "We're closed now; we open at 8am.", away_sw: "", handover_keywords: ["agent", "human", "mtu", "call me"], match_threshold: 0.35 },
     menu: [{ position: 1, label_en: "Prices", label_sw: "Bei", action: "answer", answer_en: "From KES 2,500.", answer_sw: "Kuanzia KES 2,500." }],
     faqs: FAQS, ...over,
   };
@@ -85,6 +85,7 @@ Deno.test("account and test-mode gates stay silent", () => {
   assertEquals(decide(ctx({ testNumbers: ["+254700000001"], isLive: false })).reason, "welcome");
   assertEquals(decide(ctx({ isLive: false })).reason, "not_live");
   assertEquals(decide(ctx({ isStaff: true })).reason, "staff");
+  assertEquals(decide(ctx({ messageType: "reaction", text: "" })).reason, "ignored_type");
   assertEquals(decide(ctx({ subscriptionState: "grace" })).reason, "welcome");
 });
 
@@ -116,4 +117,43 @@ Deno.test("menu number, Q&A, Swahili, welcome, fallback", () => {
 
 Deno.test("paused (handed over) chats stay silent", () => {
   assertEquals(decide(ctx({ pausedUntil: new Date("2026-12-22T00:00:00Z") })).reason, "handed_over");
+});
+
+// ---------- phase 1 ----------
+Deno.test("business hours in Nairobi time", () => {
+  const hours = { mon: [["08:00", "18:00"]] as [string, string][], sat: [] as [string, string][] };
+  assert(isOpen(new Date("2026-12-21T06:30:00Z"), hours));            // Mon 09:30 EAT
+  assert(!isOpen(new Date("2026-12-21T16:30:00Z"), hours));           // Mon 19:30 EAT
+  assert(!isOpen(new Date("2026-12-26T08:00:00Z"), hours));           // Sat, no hours
+  assert(isOpen(new Date("2026-12-26T08:00:00Z"), {}));               // no hours set = always open
+});
+
+Deno.test("staff commands", () => {
+  assertEquals(parseStaffCommand("ACCEPT 4821"), { cmd: "accept", code: "4821" });
+  assertEquals(parseStaffCommand("done #4821"), { cmd: "done", code: "4821" });
+  assertEquals(parseStaffCommand("accept it"), null);
+  const d = decide(ctx({ isStaff: true, text: "DONE 1234" }));
+  assertEquals(d.reason, "staff_command");
+  assertEquals(d.actions, [{ kind: "staff_command", cmd: "done", code: "1234" }]);
+});
+
+Deno.test("handover: asking for a person, menu item, photos; none without staff", () => {
+  assertEquals(decide(ctx({ text: "can I talk to a human" })).reason, "handover_keyword");
+  assertEquals(decide(ctx({ text: "nataka mtu tafadhali" })).reason, "handover_keyword");
+  const menu = [{ position: 4, label_en: "Talk to us", label_sw: null, action: "handover" as const, answer_en: null, answer_sw: null }];
+  assertEquals(decide(ctx({ text: "4", menu })).reason, "handover_menu");
+  assertEquals(decide(ctx({ text: "", messageType: "image" })).reason, "handover_media");
+  assertEquals(decide(ctx({ text: "", messageType: "sticker" })).reason, "ignored_sticker");
+  const none = decide(ctx({ text: "human please", hasStaff: false }));
+  assertEquals(none.reason, "no_staff_keyword");
+  assertEquals(replies(none), ["Thanks! A member of our team will get back to you soon."]);
+});
+
+Deno.test("away message is added when closed, not to direct answers", () => {
+  assert(replies(decide(ctx({ text: "hello", isOpenNow: false })))[0].startsWith("We're closed now; we open at 8am."));
+  assertEquals(replies(decide(ctx({ text: "1", isOpenNow: false }))), ["From KES 2,500."]);
+});
+
+Deno.test("reactions are dropped before storage", () => {
+  assertEquals(parseInbound({ id: "e", type: "message.received", numberId: "n", data: { id: "r1", type: "reaction", from: "254700000001", text: "" } }), null);
 });

@@ -116,3 +116,51 @@ export function bestFaq(message: string, faqs: Faq[]): { faq: Faq; score: number
   }
   return best;
 }
+
+// ---------------------------------------------------------------------------
+// Business hours. hours = {"mon":[["08:00","18:00"]], ..., "sun":[]}; {} = always open.
+// ---------------------------------------------------------------------------
+const DAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+export function localParts(now: Date, tz: string): { day: string; hhmm: string } {
+  const f = new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+  const parts = Object.fromEntries(f.formatToParts(now).map((p) => [p.type, p.value]));
+  const day = String(parts.weekday).slice(0, 3).toLowerCase();
+  const hour = parts.hour === "24" ? "00" : parts.hour;
+  return { day, hhmm: `${hour}:${parts.minute}` };
+}
+
+export function isOpen(now: Date, hours: Record<string, [string, string][]> | null | undefined, tz = "Africa/Nairobi"): boolean {
+  if (!hours || Object.keys(hours).length === 0) return true;
+  const { day, hhmm } = localParts(now, tz);
+  if (!DAY_KEYS.includes(day)) return true;
+  return (hours[day] ?? []).some(([from, to]) => hhmm >= from && hhmm < to);
+}
+
+// ---------------------------------------------------------------------------
+// Staff commands sent to the business number: "ACCEPT 4821", "done 4821"
+// ---------------------------------------------------------------------------
+export function parseStaffCommand(text: string): { cmd: "accept" | "done"; code: string } | null {
+  const m = text.trim().match(/^(accept|ok|done|close|nimepokea|nimemaliza)\s*#?(\d{4})$/i);
+  if (!m) return null;
+  const w = m[1].toLowerCase();
+  return { cmd: ["done", "close", "nimemaliza"].includes(w) ? "done" : "accept", code: m[2] };
+}
+
+export function refCode(): string {
+  return String(1000 + Math.floor(Math.random() * 9000));
+}
+
+/** Message types that never get a bot reply */
+export const IGNORED_TYPES = new Set(["reaction", "protocol", "revoked", "e2e_notification", "call_log",
+  "ciphertext", "poll_update", "edited", "notification", "gp2", "unknown"]);
+export const MEDIA_TYPES = new Set(["image", "video", "audio", "voice", "ptt", "document", "location", "contact", "vcard"]);
+
+export const MORE_DEFAULTS = {
+  handover_en: (staff: string) => `Thanks! I've passed your message to ${staff} from our team. They will get back to you shortly.`,
+  handover_sw: (staff: string) => `Asante! Nimempa ${staff} wa timu yetu ujumbe wako. Atakujibu hivi karibuni.`,
+  handover_closed_en: (staff: string) => `Thanks! We're closed right now. ${staff} from our team will get back to you when we open.`,
+  handover_closed_sw: (staff: string) => `Asante! Tumefunga kwa sasa. ${staff} wa timu yetu atakujibu tukifungua.`,
+  no_staff_en: "Thanks! A member of our team will get back to you soon.",
+  no_staff_sw: "Asante! Mtu wa timu yetu atakujibu hivi karibuni.",
+};

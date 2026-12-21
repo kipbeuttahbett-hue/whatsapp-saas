@@ -46,7 +46,7 @@ async function handleEvent(sb: SupabaseClient, evt: ReawapEvent): Promise<string
 
     const { data: inserted, error: me } = await sb.from("messages").upsert({
       tenant_id: channel.tenant_id, channel_id: channel.id, conversation_id: conv.id,
-      direction: "in", sender: "contact", body: m.text, media_url: m.mediaUrl,
+      direction: "in", sender: "contact", body: m.text, media_url: m.mediaUrl, msg_type: m.type,
       provider_message_id: m.providerMessageId, status: "received",
     }, { onConflict: "channel_id,provider_message_id", ignoreDuplicates: true }).select("id");
     if (me) throw new Error(me.message);
@@ -99,13 +99,61 @@ export async function drain(sb: SupabaseClient, apiKey: string): Promise<void> {
   }
 }
 
+/** Every minute (pg_cron): retry queued messages and run due jobs. */
+async function scheduler(req: Request): Promise<Response> {
+  const sb = db();
+  const { data: okSecret } = await sb.rpc("check_scheduler_secret", { s: req.headers.get("X-Scheduler-Secret") ?? "" });
+  if (okSecret !== true) return json({ error: "unauthorized" }, 401);
+
+  const apiKey = (Deno.env.get("REAWAP_API_KEY") ?? "").trim();
+  await drain(sb, apiKey);
+
+  const { data: jobs } = await sb.rpc("claim_jobs", { max_jobs: 25 });
+  let done = 0;
+  for (const job of (jobs ?? []) as Record<string, any>[]) {
+    const handler = JOBS[job.kind as string];
+    try {
+      if (!handler) throw new Error(`no handler for ${job.kind}`);
+      await handler(sb, apiKey, job);
+      await sb.from("scheduled_jobs").update({ state: "done", last_error: null }).eq("id", job.id);
+      done++;
+    } catch (e) {
+      const retry = (job.attempts ?? 1) < 3 && handler;
+      await sb.from("scheduled_jobs").update({
+        state: retry ? "pending" : "failed",
+        run_at: new Date(Date.now() + 5 * 60_000).toISOString(),
+        last_error: (e as Error).message,
+      }).eq("id", job.id);
+    }
+  }
+  return json({ ok: true, jobs: done });
+}
+
+type JobHandler = (sb: SupabaseClient, apiKey: string, job: Record<string, any>) => Promise<void>;
+/** Job handlers are added per phase (billing, follow-ups, reminders, escalation). */
+const JOBS: Record<string, JobHandler> = {};
+
 Deno.serve(async (req) => {
+  const path = new URL(req.url).pathname;
+  if (path.endsWith("/scheduler")) return req.method === "POST" ? scheduler(req) : json({ error: "method not allowed" }, 405);
   if (req.method === "GET") return json({ ok: true, service: "wa-inbound" });
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
 
   const raw = await req.text();
-  const secret = Deno.env.get("REAWAP_WEBHOOK_SECRET") ?? "";
-  if (!(await verifySignature(secret, req.headers.get("Reawap-Signature"), raw))) {
+  const secret = (Deno.env.get("REAWAP_WEBHOOK_SECRET") ?? "").trim();
+  const sigHeader = req.headers.get("Reawap-Signature");
+  if (!(await verifySignature(secret, sigHeader, raw))) {
+    // Diagnostics without exposing secrets: lengths, prefixes and clock skew only
+    const t = Number(/t=(\d+)/.exec(sigHeader ?? "")?.[1]);
+    console.warn("signature check failed", JSON.stringify({
+      hasHeader: !!sigHeader,
+      secretSet: secret.length > 0,
+      secretLength: secret.length,
+      secretLooksRight: secret.startsWith("whsec_"),
+      apiKeySet: (Deno.env.get("REAWAP_API_KEY") ?? "").trim().startsWith("rw_"),
+      clockSkewSeconds: Number.isFinite(t) ? Math.round(Date.now() / 1000 - t) : null,
+      event: req.headers.get("Reawap-Event"),
+    }));
     return json({ error: "bad signature" }, 401);
   }
   let evt: ReawapEvent;
@@ -132,7 +180,7 @@ Deno.serve(async (req) => {
     return json({ error: "processing failed" }, 500);
   }
 
-  const apiKey = Deno.env.get("REAWAP_API_KEY") ?? "";
+  const apiKey = (Deno.env.get("REAWAP_API_KEY") ?? "").trim();
   const work = drain(sb, apiKey).catch((e) => console.error("drain", e));
   if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(work); else await work;
   return json({ ok: true, result });

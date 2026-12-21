@@ -29,6 +29,6 @@ Source of truth:
 ## Layout
 - `supabase/migrations/` database, in order
 - `supabase/tests/` SQL tests (run in one transaction, roll back)
-- `supabase/functions/` Edge Functions: `wa-inbound`, `bot-engine`, `wa-send`, `scheduler`, `paystack-webhook`, `_shared/`
+- `supabase/functions/wa-inbound/` the core Edge Function. Routes: `POST /` Reawap webhook; `POST /scheduler` every-minute pg_cron tick (auth: `X-Scheduler-Secret`, checked by `check_scheduler_secret()` against Vault). Job handlers live in the `JOBS` map in `index.ts`. Run `deno test` in that folder before every deploy.
 - `web/` Next.js dashboard
 - `docs/` product lock and other documents
